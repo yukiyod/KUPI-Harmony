@@ -2,17 +2,18 @@
 /* ========================================
    KUPI - 和音のひびき
    2026年12月6日
+   Ver.03
 
-   シロフォン風音源・改良版
+   スマートフォン向け音響改良版
 
    ・バスなし、3音構成
+   ・元の音域に戻す
+   ・構成音の振幅バランス調整
    ・基音と第4倍音
-   ・第4倍音のみ早く減衰
-   ・持続性のあるエンベロープ
-   ・AudioBufferによる再生
-   ・ピーク正規化
+   ・初期位相の最適化
+   ・RMSとピーク値による音量調整
+   ・AudioBufferによる事前生成
    ・クリックノイズ対策
-   ・短三和音の表示切り替え
 ======================================== */
 
 "use strict";
@@ -22,20 +23,24 @@
 // 1. 和音の構成
 // ========================================
 
-// MIDIノート番号
-// バスを省略し、右手の3音のみ
+const VERSION = "03";
 
 const CHORDS = {
 
-  T: [76, 79, 84],
+  // E4 G4 C5
+  T: [64, 67, 72],
 
-  S: [77, 81, 84],
+  // F4 A4 C5
+  S: [65, 69, 72],
 
-  D: [74, 79, 83],
+  // D4 G4 B4
+  D: [62, 67, 71],
 
-  t: [75, 79, 84],
+  // Eb4 G4 C5
+  t: [63, 67, 72],
 
-  s: [77, 80, 84]
+  // F4 Ab4 C5
+  s: [65, 68, 72]
 
 };
 
@@ -52,33 +57,54 @@ const SUSTAIN = 0.60;
 const RELEASE = 0.35;
 
 
-// 第4倍音の設定
+// 構成音ごとの振幅
+// 最低音・中間音・最高音
+
+const NOTE_WEIGHTS = [
+
+  0.75,
+  0.85,
+  1.00
+
+];
+
+
+// 第4倍音
 
 const FOURTH_AMPLITUDE = 0.18;
-
-// 第4倍音の指数減衰の時定数
-
-const FOURTH_DECAY = 0.12;
+const FOURTH_DECAY = 0.30;
 
 
-// 和音切り替え時のフェード時間
+// 最大ピーク振幅
+
+const MAX_PEAK = 0.80;
+
+
+// 目標RMS
+
+const TARGET_RMS = 0.32;
+
+
+// 和音切り替え時のフェード
 
 const CHANGE_FADE = 0.04;
 
 
-// 発音前のスケジューリング余裕
+// 発音前の余裕時間
 
 const LOOK_AHEAD = 0.02;
 
 
-// 最大出力振幅
-
-const MAX_GAIN = 0.80;
-
-
-// 事前生成する波形の長さ
+// 波形の長さ
 
 const BUFFER_DURATION = 4.2;
+
+
+// 位相の探索精度
+
+const PHASE_STEPS = 8;
+
+const ANALYSIS_RATE = 8000;
 
 
 // ========================================
@@ -121,20 +147,25 @@ const durationValue =
 // ========================================
 
 let audioContext = null;
+
 let masterGain = null;
 
 let audioReady = false;
+
 let audioStarting = false;
 
 let minorVisible = false;
 
 let activeChord = null;
+
 let activeVoice = null;
+
 let activeTimer = null;
 
 let requestNumber = 0;
 
 let nextStartTime = 0;
+
 
 let volumeDB =
   Number(volumeSlider.value);
@@ -143,7 +174,7 @@ let noteDuration =
   Number(durationSlider.value);
 
 
-// 事前生成した和音を保存
+// 生成した和音を保存
 
 const chordBuffers = new Map();
 
@@ -166,107 +197,130 @@ function midiToFrequency(midi) {
 
 
 // スライダーの最大値 -12 dB を
-// MAX_GAINに対応させる
+// ゲイン1.0に対応させる
+//
+// 波形自体にピーク制限があるため
+// 最大ゲインは1.0でよい
 
 function volumeToGain(db) {
 
-  return MAX_GAIN * Math.pow(
+  return Math.min(
 
-    10,
+    1,
 
-    (db + 12) / 20
+    Math.pow(10, (db + 12) / 20)
 
   );
 
 }
 
 
-// ========================================
-// 6. シロフォン風の波形を生成
-// ========================================
+// RMSとクレストファクターの計算
 
-// 基音と第4倍音だけを使用
-//
-// 第4倍音は時間とともに
-// 指数関数的に減衰する
-//
-// 基音の発音・消音については
-// 再生時のエンベロープで制御する
+function analyzeSignal(data) {
 
-function createChordBuffer(notes) {
+  let peak = 0;
 
-  const sampleRate =
-    audioContext.sampleRate;
+  let squareSum = 0;
 
-  const length =
-    Math.ceil(
 
-      BUFFER_DURATION * sampleRate
+  for (let i = 0; i < data.length; i++) {
+
+    const sample = data[i];
+
+    peak = Math.max(
+
+      peak,
+
+      Math.abs(sample)
 
     );
 
-  const buffer =
-    audioContext.createBuffer(
+    squareSum += sample * sample;
 
-      1,
+  }
 
-      length,
 
-      sampleRate
+  const rms = Math.sqrt(
 
-    );
+    squareSum / data.length
+
+  );
+
+
+  const crestFactor =
+
+    rms > 0
+
+      ? peak / rms
+
+      : Infinity;
+
+
+  return {
+
+    peak: peak,
+
+    rms: rms,
+
+    crestFactor: crestFactor
+
+  };
+
+}
+
+
+// ========================================
+// 6. シロフォン風の波形
+// ========================================
+
+function generateWaveform(
+
+  notes,
+
+  phases,
+
+  sampleRate,
+
+  duration
+
+) {
+
+  const length = Math.ceil(
+
+    duration * sampleRate
+
+  );
+
 
   const data =
-    buffer.getChannelData(0);
 
+    new Float32Array(length);
 
-  // 各音の周波数
-
-  const frequencies =
-    notes.map(midiToFrequency);
-
-
-  // 1サンプルあたりの位相変化量
 
   const phaseSteps =
-    frequencies.map(function (frequency) {
+
+    notes.map(function (midi) {
 
       return (
 
         2 * Math.PI *
 
-        frequency / sampleRate
+        midiToFrequency(midi) /
+
+        sampleRate
 
       );
 
     });
 
 
-  let peak = 0;
-
-
-  // ======================================
-  // 波形の生成
-  // ======================================
-
   for (let i = 0; i < length; i++) {
 
-    const time =
-      i / sampleRate;
+    const time = i / sampleRate;
 
 
-    // アタック終了後から
-    // 第4倍音を減衰させる
-
-    const decayTime =
-      Math.max(
-
-        0,
-
-        time - ATTACK
-
-      );
-
+    // 第4倍音だけを徐々に減衰
 
     const fourthGain =
 
@@ -274,7 +328,13 @@ function createChordBuffer(notes) {
 
       Math.exp(
 
-        -decayTime / FOURTH_DECAY
+        -Math.max(
+
+          0,
+
+          time - ATTACK
+
+        ) / FOURTH_DECAY
 
       );
 
@@ -282,20 +342,23 @@ function createChordBuffer(notes) {
     let sample = 0;
 
 
-    // 3つの構成音を加算
+    // 和音の構成音を加算
 
     for (
 
       let j = 0;
 
-      j < phaseSteps.length;
+      j < notes.length;
 
       j++
 
     ) {
 
       const phase =
-        phaseSteps[j] * i;
+
+        phaseSteps[j] * i +
+
+        phases[j];
 
 
       // 基音
@@ -314,52 +377,318 @@ function createChordBuffer(notes) {
         Math.sin(phase * 4);
 
 
+      // 各構成音の振幅を調整
+
       sample +=
 
-        fundamental +
+        NOTE_WEIGHTS[j] *
 
-        fourth;
+        (fundamental + fourth);
 
     }
 
 
     data[i] = sample;
 
-
-    peak = Math.max(
-
-      peak,
-
-      Math.abs(data[i])
-
-    );
-
   }
 
 
-  // ======================================
-  // ピーク正規化
-  // ======================================
+  return data;
 
-  // 和音ごとに最大振幅を1.0にする
+}
 
-  if (peak > 0) {
+
+// ========================================
+// 7. 初期位相の最適化
+// ========================================
+
+// 最低音の初期位相は0に固定
+//
+// 中間音と最高音の位相を変え
+// クレストファクターを比較する
+
+function optimizePhases(notes) {
+
+  let bestPhases = [0, 0, 0];
+
+  let bestCrest = Infinity;
+
+
+  // 位相の組み合わせを探索
+
+  for (
+
+    let a = 0;
+
+    a < PHASE_STEPS;
+
+    a++
+
+  ) {
 
     for (
 
-      let i = 0;
+      let b = 0;
 
-      i < length;
+      b < PHASE_STEPS;
 
-      i++
+      b++
 
     ) {
 
-      data[i] /= peak;
+      const phases = [
+
+        0,
+
+        2 * Math.PI *
+
+        a / PHASE_STEPS,
+
+        2 * Math.PI *
+
+        b / PHASE_STEPS
+
+      ];
+
+
+      const data =
+
+        generateWaveform(
+
+          notes,
+
+          phases,
+
+          ANALYSIS_RATE,
+
+          BUFFER_DURATION
+
+        );
+
+
+      const stats =
+
+        analyzeSignal(data);
+
+
+      if (
+
+        stats.crestFactor < bestCrest
+
+      ) {
+
+        bestCrest =
+
+          stats.crestFactor;
+
+
+        bestPhases = phases;
+
+      }
 
     }
 
   }
+
+
+  return bestPhases;
+
+}
+
+
+// ========================================
+// 8. 和音のAudioBufferを生成
+// ========================================
+
+function createChordBuffer(
+
+  chordName,
+
+  notes
+
+) {
+
+  const sampleRate =
+
+    audioContext.sampleRate;
+
+
+  // 初期位相を最適化
+
+  const phases =
+
+    optimizePhases(notes);
+
+
+  // 実際のサンプリング周波数で生成
+
+  let data =
+
+    generateWaveform(
+
+      notes,
+
+      phases,
+
+      sampleRate,
+
+      BUFFER_DURATION
+
+    );
+
+
+  let stats =
+
+    analyzeSignal(data);
+
+
+  // 位相を変えない場合とも比較する
+  // 実際のサンプルレートで
+  // 改善しなければ元の位相を採用
+
+  const originalData =
+
+    generateWaveform(
+
+      notes,
+
+      [0, 0, 0],
+
+      sampleRate,
+
+      BUFFER_DURATION
+
+    );
+
+
+  const originalStats =
+
+    analyzeSignal(originalData);
+
+
+  if (
+
+    originalStats.crestFactor <
+
+    stats.crestFactor
+
+  ) {
+
+    data = originalData;
+
+    stats = originalStats;
+
+  }
+
+
+  // ======================================
+  // RMSとピーク値による音量調整
+  // ======================================
+
+  const rmsScale =
+
+    stats.rms > 0
+
+      ? TARGET_RMS / stats.rms
+
+      : 0;
+
+
+  const peakScale =
+
+    stats.peak > 0
+
+      ? MAX_PEAK / stats.peak
+
+      : 0;
+
+
+  // RMSの目標値を目指しながら
+  // ピーク値が上限を超えないようにする
+
+  const scale =
+
+    Math.min(
+
+      rmsScale,
+
+      peakScale
+
+    );
+
+
+  // ======================================
+  // AudioBufferを作成
+  // ======================================
+
+  const buffer =
+
+    audioContext.createBuffer(
+
+      1,
+
+      data.length,
+
+      sampleRate
+
+    );
+
+
+  const output =
+
+    buffer.getChannelData(0);
+
+
+  for (
+
+    let i = 0;
+
+    i < data.length;
+
+    i++
+
+  ) {
+
+    output[i] =
+
+      data[i] * scale;
+
+  }
+
+
+  // 開発者向けの解析結果
+
+  const finalStats =
+
+    analyzeSignal(output);
+
+
+  console.log(
+
+    chordName,
+
+    {
+
+      peak:
+
+        finalStats.peak.toFixed(4),
+
+      rms:
+
+        finalStats.rms.toFixed(4),
+
+      crestFactor:
+
+        finalStats.crestFactor.toFixed(4),
+
+      originalCrest:
+
+        originalStats.crestFactor.toFixed(4)
+
+    }
+
+  );
+
 
   return buffer;
 
@@ -367,7 +696,7 @@ function createChordBuffer(notes) {
 
 
 // ========================================
-// 7. 全和音の事前生成
+// 9. 全和音の事前生成
 // ========================================
 
 function createAllChordBuffers() {
@@ -387,7 +716,13 @@ function createAllChordBuffers() {
 
           name,
 
-          createChordBuffer(notes)
+          createChordBuffer(
+
+            name,
+
+            notes
+
+          )
 
         );
 
@@ -401,7 +736,7 @@ function createAllChordBuffers() {
 
 
 // ========================================
-// 8. 音声システムの初期化
+// 10. 音声システムの初期化
 // ========================================
 
 async function initializeAudio() {
@@ -465,8 +800,6 @@ async function initializeAudio() {
     }
 
 
-    // スマートフォンの音声制限を解除
-
     await audioContext.resume();
 
 
@@ -508,7 +841,7 @@ async function initializeAudio() {
     }
 
 
-    // 音源を事前生成する
+    // 和音の波形を事前生成
 
     createAllChordBuffers();
 
@@ -516,8 +849,13 @@ async function initializeAudio() {
     audioReady = true;
 
 
-   audioStart.textContent =
-  "✓ おとの じゅんびOK（Ver.01）";
+    audioStart.textContent =
+
+      "✓ おとの じゅんびOK（Ver." +
+
+      VERSION +
+
+      "）";
 
 
     audioStart.disabled = true;
@@ -580,7 +918,7 @@ audioStart.addEventListener(
 
 
 // ========================================
-// 9. 発音中のボタン表示
+// 11. 発音中のボタン表示
 // ========================================
 
 function updateActiveButton(chordName) {
@@ -621,7 +959,7 @@ function updateActiveButton(chordName) {
 
 
 // ========================================
-// 10. 滑らかなフェードアウト
+// 12. 滑らかなフェードアウト
 // ========================================
 
 function fadeActiveVoice() {
@@ -654,8 +992,7 @@ function fadeActiveVoice() {
     voice.fadeGain.gain;
 
 
-  // 発音開始前の場合は
-  // 無音のまま停止する
+  // 発音開始前なら無音のまま停止
 
   if (now < voice.startTime) {
 
@@ -684,7 +1021,7 @@ function fadeActiveVoice() {
   }
 
 
-  // 発音中の場合は滑らかに消音
+  // 発音中なら滑らかに停止
 
   param.setValueAtTime(
 
@@ -704,8 +1041,8 @@ function fadeActiveVoice() {
   );
 
 
-  // 前の和音が消えてから
-  // 次の和音を開始する
+  // 前の和音が消えるまで
+  // 次の和音を開始しない
 
   nextStartTime = Math.max(
 
@@ -740,7 +1077,7 @@ function fadeActiveVoice() {
 
 
 // ========================================
-// 11. 和音の演奏
+// 13. 和音を演奏する
 // ========================================
 
 async function playChord(chordName) {
@@ -769,7 +1106,7 @@ async function playChord(chordName) {
     ++requestNumber;
 
 
-  // 音声システムの復帰
+  // 音声システムが停止していた場合
 
   if (
 
@@ -802,12 +1139,10 @@ async function playChord(chordName) {
   }
 
 
-  // 前の和音を滑らかに停止
+  // 前の和音を消音
 
   fadeActiveVoice();
 
-
-  // 以前の表示タイマーを解除
 
   if (activeTimer !== null) {
 
@@ -818,9 +1153,7 @@ async function playChord(chordName) {
   }
 
 
-  // ======================================
-  // AudioBufferの再生
-  // ======================================
+  // AudioBufferSourceを作成
 
   const source =
 
@@ -832,7 +1165,7 @@ async function playChord(chordName) {
     chordBuffers.get(chordName);
 
 
-  // 発音用エンベロープ
+  // 発音エンベロープ用ゲイン
 
   const envelopeGain =
 
@@ -842,7 +1175,7 @@ async function playChord(chordName) {
   envelopeGain.gain.value = 0;
 
 
-  // 和音切り替え用ゲイン
+  // 切り替え用ゲイン
 
   const fadeGain =
 
@@ -867,7 +1200,9 @@ async function playChord(chordName) {
 
   const start = Math.max(
 
-    audioContext.currentTime + LOOK_AHEAD,
+    audioContext.currentTime +
+
+    LOOK_AHEAD,
 
     nextStartTime
 
@@ -919,8 +1254,6 @@ async function playChord(chordName) {
   // Attack
   // ======================================
 
-  // 0から滑らかに立ち上げる
-
   param.setValueAtTime(
 
     0,
@@ -942,8 +1275,6 @@ async function playChord(chordName) {
   // ======================================
   // Decay
   // ======================================
-
-  // 打撃音らしい自然な減衰
 
   param.exponentialRampToValueAtTime(
 
@@ -970,8 +1301,6 @@ async function playChord(chordName) {
   // ======================================
   // Release
   // ======================================
-
-  // 最後は完全に無音になるようにする
 
   param.linearRampToValueAtTime(
 
@@ -1060,7 +1389,9 @@ async function playChord(chordName) {
 
       0,
 
-      (end - audioContext.currentTime) * 1000
+      (end - audioContext.currentTime)
+
+      * 1000
 
     )
 
@@ -1070,7 +1401,7 @@ async function playChord(chordName) {
 
 
 // ========================================
-// 12. 和音ボタンの操作
+// 14. 和音ボタン
 // ========================================
 
 chordButtons.forEach(
@@ -1099,7 +1430,7 @@ chordButtons.forEach(
 
 
 // ========================================
-// 13. 停止ボタン
+// 15. 停止ボタン
 // ========================================
 
 function stopAllSounds() {
@@ -1137,7 +1468,7 @@ stopSound.addEventListener(
 
 
 // ========================================
-// 14. 短三和音の表示切り替え
+// 16. 短三和音の表示切り替え
 // ========================================
 
 toggleMinor.addEventListener(
@@ -1171,7 +1502,6 @@ toggleMinor.addEventListener(
 
         "− 短三和音をかくす";
 
-
     } else {
 
       toggleMinor.textContent =
@@ -1199,7 +1529,7 @@ toggleMinor.addEventListener(
 
 
 // ========================================
-// 15. 音量調整
+// 17. 音量調整
 // ========================================
 
 volumeSlider.addEventListener(
@@ -1226,8 +1556,6 @@ volumeSlider.addEventListener(
 
     ) {
 
-      // 音量変化を滑らかにする
-
       masterGain.gain.setTargetAtTime(
 
         volumeToGain(volumeDB),
@@ -1246,7 +1574,7 @@ volumeSlider.addEventListener(
 
 
 // ========================================
-// 16. 発音時間の調整
+// 18. 発音時間の調整
 // ========================================
 
 durationSlider.addEventListener(
@@ -1272,7 +1600,7 @@ durationSlider.addEventListener(
 
 
 // ========================================
-// 17. ページを離れた場合
+// 19. ページを離れた場合
 // ========================================
 
 document.addEventListener(
@@ -1293,7 +1621,7 @@ document.addEventListener(
 
 
 // ========================================
-// 18. 初期表示
+// 20. 初期表示
 // ========================================
 
 minorChords.hidden = true;
@@ -1321,3 +1649,15 @@ durationValue.textContent =
 
 
 updateActiveButton(null);
+
+
+// 音声準備前にも
+// バージョンを確認できるようにする
+
+audioStart.textContent =
+
+  "♪ おとをつかう（Ver." +
+
+  VERSION +
+
+  "）";
