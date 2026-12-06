@@ -2,16 +2,17 @@
 /* ========================================
    KUPI - 和音のひびき
    2026年12月6日
-   Ver.03
+   Ver.04
 
    スマートフォン向け音響改良版
 
    ・バスなし、3音構成
-   ・元の音域に戻す
    ・構成音の振幅バランス調整
    ・基音と第4倍音
    ・初期位相の最適化
    ・RMSとピーク値による音量調整
+   ・ハイパスフィルター
+   ・メイクアップゲイン
    ・AudioBufferによる事前生成
    ・クリックノイズ対策
 ======================================== */
@@ -20,10 +21,10 @@
 
 
 // ========================================
-// 1. 和音の構成
+// 1. バージョンと和音の構成
 // ========================================
 
-const VERSION = "03";
+const VERSION = "04";
 
 const CHORDS = {
 
@@ -49,7 +50,8 @@ const CHORDS = {
 // 2. 音響パラメータ
 // ========================================
 
-// 基音のエンベロープ
+
+// エンベロープ
 
 const ATTACK = 0.01;
 const DECAY = 0.25;
@@ -83,6 +85,31 @@ const MAX_PEAK = 0.80;
 // 目標RMS
 
 const TARGET_RMS = 0.32;
+
+
+// ========================================
+// ハイパスフィルター
+// ========================================
+
+// カットオフ周波数
+
+const HPF_FREQUENCY = 500;
+
+// Q値
+
+const HPF_Q = 0.707;
+
+
+// ========================================
+// フィルター通過後の音量補償
+// ========================================
+
+// 1.0 = 補償なし
+// 1.2 = 約 +1.6 dB
+// 1.4 = 約 +2.9 dB
+// 1.6 = 約 +4.1 dB
+
+const MAKEUP_GAIN = 1.4;
 
 
 // 和音切り替え時のフェード
@@ -150,17 +177,24 @@ let audioContext = null;
 
 let masterGain = null;
 
+let highPass = null;
+
+let makeupGain = null;
+
+
 let audioReady = false;
 
 let audioStarting = false;
 
 let minorVisible = false;
 
+
 let activeChord = null;
 
 let activeVoice = null;
 
 let activeTimer = null;
+
 
 let requestNumber = 0;
 
@@ -174,7 +208,7 @@ let noteDuration =
   Number(durationSlider.value);
 
 
-// 生成した和音を保存
+// 事前生成した和音を保存
 
 const chordBuffers = new Map();
 
@@ -197,10 +231,7 @@ function midiToFrequency(midi) {
 
 
 // スライダーの最大値 -12 dB を
-// ゲイン1.0に対応させる
-//
-// 波形自体にピーク制限があるため
-// 最大ゲインは1.0でよい
+// マスターゲイン1.0に対応させる
 
 function volumeToGain(db) {
 
@@ -271,7 +302,7 @@ function analyzeSignal(data) {
 
 
 // ========================================
-// 6. シロフォン風の波形
+// 6. シロフォン風の波形を生成
 // ========================================
 
 function generateWaveform(
@@ -320,7 +351,7 @@ function generateWaveform(
     const time = i / sampleRate;
 
 
-    // 第4倍音だけを徐々に減衰
+    // 第4倍音の指数減衰
 
     const fourthGain =
 
@@ -342,7 +373,7 @@ function generateWaveform(
     let sample = 0;
 
 
-    // 和音の構成音を加算
+    // 各構成音を加算
 
     for (
 
@@ -377,7 +408,7 @@ function generateWaveform(
         Math.sin(phase * 4);
 
 
-      // 各構成音の振幅を調整
+      // 構成音ごとの振幅調整
 
       sample +=
 
@@ -402,19 +433,12 @@ function generateWaveform(
 // 7. 初期位相の最適化
 // ========================================
 
-// 最低音の初期位相は0に固定
-//
-// 中間音と最高音の位相を変え
-// クレストファクターを比較する
-
 function optimizePhases(notes) {
 
   let bestPhases = [0, 0, 0];
 
   let bestCrest = Infinity;
 
-
-  // 位相の組み合わせを探索
 
   for (
 
@@ -513,14 +537,14 @@ function createChordBuffer(
     audioContext.sampleRate;
 
 
-  // 初期位相を最適化
+  // 初期位相の最適化
 
   const phases =
 
     optimizePhases(notes);
 
 
-  // 実際のサンプリング周波数で生成
+  // 波形生成
 
   let data =
 
@@ -542,9 +566,7 @@ function createChordBuffer(
     analyzeSignal(data);
 
 
-  // 位相を変えない場合とも比較する
-  // 実際のサンプルレートで
-  // 改善しなければ元の位相を採用
+  // 位相を変えない場合と比較
 
   const originalData =
 
@@ -581,9 +603,7 @@ function createChordBuffer(
   }
 
 
-  // ======================================
-  // RMSとピーク値による音量調整
-  // ======================================
+  // RMSとピーク値による正規化
 
   const rmsScale =
 
@@ -603,9 +623,6 @@ function createChordBuffer(
       : 0;
 
 
-  // RMSの目標値を目指しながら
-  // ピーク値が上限を超えないようにする
-
   const scale =
 
     Math.min(
@@ -617,9 +634,7 @@ function createChordBuffer(
     );
 
 
-  // ======================================
-  // AudioBufferを作成
-  // ======================================
+  // AudioBufferの作成
 
   const buffer =
 
@@ -655,8 +670,6 @@ function createChordBuffer(
 
   }
 
-
-  // 開発者向けの解析結果
 
   const finalStats =
 
@@ -818,9 +831,14 @@ async function initializeAudio() {
     }
 
 
-    // マスターゲイン
+    // ====================================
+    // 音声出力の構成
+    // ====================================
 
     if (!masterGain) {
+
+
+      // 1. マスターゲイン
 
       masterGain =
 
@@ -832,24 +850,66 @@ async function initializeAudio() {
         volumeToGain(volumeDB);
 
 
-      const highPass =
-  audioContext.createBiquadFilter();
+      // 2. ハイパスフィルター
 
-highPass.type = "highpass";
+      highPass =
 
-highPass.frequency.value = 500;
+        audioContext.createBiquadFilter();
 
-highPass.Q.value = 0.707;
 
-masterGain.connect(highPass);
+      highPass.type = "highpass";
 
-highPass.connect(
-  audioContext.destination
-);
+
+      highPass.frequency.value =
+
+        HPF_FREQUENCY;
+
+
+      highPass.Q.value =
+
+        HPF_Q;
+
+
+      // 3. メイクアップゲイン
+
+      makeupGain =
+
+        audioContext.createGain();
+
+
+      makeupGain.gain.value =
+
+        MAKEUP_GAIN;
+
+
+      // ==================================
+      // オーディオの接続
+      //
+      // Master
+      //   ↓
+      // High Pass Filter
+      //   ↓
+      // Makeup Gain
+      //   ↓
+      // Speaker
+      // ==================================
+
+      masterGain.connect(highPass);
+
+
+      highPass.connect(makeupGain);
+
+
+      makeupGain.connect(
+
+        audioContext.destination
+
+      );
+
     }
 
 
-    // 和音の波形を事前生成
+    // 音源の事前生成
 
     createAllChordBuffers();
 
@@ -896,7 +956,11 @@ highPass.connect(
 
     audioStart.textContent =
 
-      "♪ おとをつかう";
+      "♪ おとをつかう（Ver." +
+
+      VERSION +
+
+      "）";
 
 
     audioStatus.textContent =
@@ -1000,7 +1064,7 @@ function fadeActiveVoice() {
     voice.fadeGain.gain;
 
 
-  // 発音開始前なら無音のまま停止
+  // 発音開始前の場合
 
   if (now < voice.startTime) {
 
@@ -1019,7 +1083,7 @@ function fadeActiveVoice() {
 
     } catch (error) {
 
-      // 停止済みの場合
+      // 停止済み
 
     }
 
@@ -1029,7 +1093,7 @@ function fadeActiveVoice() {
   }
 
 
-  // 発音中なら滑らかに停止
+  // 発音中の場合
 
   param.setValueAtTime(
 
@@ -1049,8 +1113,8 @@ function fadeActiveVoice() {
   );
 
 
-  // 前の和音が消えるまで
-  // 次の和音を開始しない
+  // 前の和音が消えてから
+  // 次の和音を開始する
 
   nextStartTime = Math.max(
 
@@ -1077,7 +1141,7 @@ function fadeActiveVoice() {
 
   } catch (error) {
 
-    // 停止済みの場合
+    // 停止済み
 
   }
 
@@ -1085,7 +1149,7 @@ function fadeActiveVoice() {
 
 
 // ========================================
-// 13. 和音を演奏する
+// 13. 和音の演奏
 // ========================================
 
 async function playChord(chordName) {
@@ -1114,7 +1178,7 @@ async function playChord(chordName) {
     ++requestNumber;
 
 
-  // 音声システムが停止していた場合
+  // AudioContextが停止していた場合
 
   if (
 
@@ -1161,7 +1225,7 @@ async function playChord(chordName) {
   }
 
 
-  // AudioBufferSourceを作成
+  // AudioBufferSourceの作成
 
   const source =
 
@@ -1173,7 +1237,7 @@ async function playChord(chordName) {
     chordBuffers.get(chordName);
 
 
-  // 発音エンベロープ用ゲイン
+  // 発音エンベロープ用
 
   const envelopeGain =
 
@@ -1183,7 +1247,7 @@ async function playChord(chordName) {
   envelopeGain.gain.value = 0;
 
 
-  // 切り替え用ゲイン
+  // 和音切り替え用
 
   const fadeGain =
 
@@ -1193,7 +1257,7 @@ async function playChord(chordName) {
   fadeGain.gain.value = 1;
 
 
-  // 接続
+  // オーディオの接続
 
   source.connect(envelopeGain);
 
@@ -1203,7 +1267,7 @@ async function playChord(chordName) {
 
 
   // ======================================
-  // 発音時間
+  // 発音時刻と発音時間
   // ======================================
 
   const start = Math.max(
@@ -1369,9 +1433,7 @@ async function playChord(chordName) {
   );
 
 
-  // ======================================
-  // 発音中の表示
-  // ======================================
+  // 発音中のボタン表示
 
   activeChord = chordName;
 
@@ -1409,7 +1471,7 @@ async function playChord(chordName) {
 
 
 // ========================================
-// 14. 和音ボタン
+// 14. 和音ボタンの操作
 // ========================================
 
 chordButtons.forEach(
@@ -1509,6 +1571,7 @@ toggleMinor.addEventListener(
       toggleMinor.textContent =
 
         "− 短三和音をかくす";
+
 
     } else {
 
@@ -1659,8 +1722,7 @@ durationValue.textContent =
 updateActiveButton(null);
 
 
-// 音声準備前にも
-// バージョンを確認できるようにする
+// バージョン表示
 
 audioStart.textContent =
 
