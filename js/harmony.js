@@ -68,6 +68,8 @@ const VOLUME_FADE = 0.05;
 
 const LOOK_AHEAD = 0.025;
 
+const MASTER_SCALE = 0.8;
+
 
 // ========================================
 // 3. 倍音の構成
@@ -119,28 +121,28 @@ const BASS_PARTIALS = [
 
   {
     ratio: 1,
-    amplitude: 0.80,
+    amplitude: 0.18,
     decayScale: 1.00,
     sustain: 1.00
   },
 
   {
     ratio: 2,
-    amplitude: 0.40,
+    amplitude: 0.48,
     decayScale: 0.85,
     sustain: 0.85
   },
 
   {
     ratio: 3,
-    amplitude: 0.10,
+    amplitude: 0.18,
     decayScale: 0.55,
     sustain: 0.40
   },
 
   {
     ratio: 4,
-    amplitude: 0.06,
+    amplitude: 0.04,
     decayScale: 0.35,
     sustain: 0.20
   }
@@ -234,7 +236,7 @@ function midiToFrequency(midi) {
 
 function dbToAmplitude(db) {
 
-  return Math.pow(
+  return MASTER_SCALE * Math.pow(
     10,
     db / 20
   );
