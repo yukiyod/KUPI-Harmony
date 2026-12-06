@@ -50,10 +50,10 @@ const CHORDS = {
 
 // 基音のエンベロープ
 
-const ATTACK = 0.10;
-const DECAY = 0.60;
-const SUSTAIN = 0.65;
-const RELEASE = 0.35;
+const ATTACK = 0.08;
+const DECAY = 0.35;
+const SUSTAIN = 0.45;
+const RELEASE = 0.25;
 
 // 和音切り替え時のフェード時間
 
@@ -86,30 +86,16 @@ const UPPER_PARTIALS = [
 
   {
     ratio: 1,
-    amplitude: 1.00,
+    amplitude: 0.85,
     decayScale: 1.00,
     sustain: 1.00
   },
 
   {
-    ratio: 2,
-    amplitude: 0.035,
-    decayScale: 0.60,
-    sustain: 0.50
-  },
-
-  {
     ratio: 3,
-    amplitude: 0.015,
-    decayScale: 0.40,
-    sustain: 0.25
-  },
-
-  {
-    ratio: 4,
-    amplitude: 0.15,
-    decayScale: 0.35,
-    sustain: 0.12
+    amplitude: 0.08,
+    decayScale: 0.50,
+    sustain: 0.50
   }
 
 ];
@@ -121,30 +107,23 @@ const BASS_PARTIALS = [
 
   {
     ratio: 1,
-    amplitude: 0.18,
+    amplitude: 0.25,
     decayScale: 1.00,
     sustain: 1.00
   },
 
   {
     ratio: 2,
-    amplitude: 0.48,
+    amplitude: 0.25,
     decayScale: 0.85,
     sustain: 0.85
   },
 
   {
     ratio: 3,
-    amplitude: 0.18,
-    decayScale: 0.55,
+    amplitude: 0.03,
+    decayScale: 0.50,
     sustain: 0.40
-  },
-
-  {
-    ratio: 4,
-    amplitude: 0.04,
-    decayScale: 0.35,
-    sustain: 0.20
   }
 
 ];
@@ -550,9 +529,20 @@ async function initializeAudio() {
       masterGain.gain.value =
         dbToAmplitude(volumeDB);
 
-      masterGain.connect(
-        audioContext.destination
-      );
+     const highPass =
+  audioContext.createBiquadFilter();
+
+highPass.type = "highpass";
+
+highPass.frequency.value = 180;
+
+highPass.Q.value = 0.707;
+
+masterGain.connect(highPass);
+
+highPass.connect(
+  audioContext.destination
+);
 
     }
 
