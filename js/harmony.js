@@ -3,42 +3,30 @@
    KUPI - 和音のひびき
    2026年12月6日
 
-   ・T / S / D / t / s の演奏
-   ・短三和音の表示切り替え
-   ・音量調整
-   ・発音時間の調整
-   ・自動消音
-   ・ビブラフォン風の音源
-   ・クリックノイズ対策
-
-   外部ライブラリ不要
+   スマートフォン向け音源改良版
+   ・三角波ベース
+   ・AudioBufferによる再生
+   ・ピーク正規化
+   ・滑らかな発音と消音
 ======================================== */
 
 "use strict";
 
 
 // ========================================
-// 1. 和音の構成
+// 1. 和音
 // ========================================
-
-// MIDIノート番号
-// 最初の音がバス
 
 const CHORDS = {
 
-  // C3 + E4 G4 C5
   T: [48, 64, 67, 72],
 
-  // F3 + F4 A4 C5
   S: [53, 65, 69, 72],
 
-  // G2 + D4 G4 B4
   D: [43, 62, 67, 71],
 
-  // C3 + Eb4 G4 C5
   t: [48, 63, 67, 72],
 
-  // F3 + F4 Ab4 C5
   s: [53, 65, 68, 72]
 
 };
@@ -48,89 +36,31 @@ const CHORDS = {
 // 2. 音響パラメータ
 // ========================================
 
-// 基音のエンベロープ
+const ATTACK = 0.06;
+const DECAY = 0.18;
+const SUSTAIN = 0.85;
+const RELEASE = 0.18;
 
-const ATTACK = 0.08;
-const DECAY = 0.35;
-const SUSTAIN = 0.45;
-const RELEASE = 0.25;
-
-// 和音切り替え時のフェード時間
+// 和音切り替え時のフェード
 
 const CHANGE_FADE = 0.06;
 
-// 音量調整時のフェード時間
+// 最大出力振幅
 
-const VOLUME_FADE = 0.05;
+const MAX_GAIN = 0.80;
 
-// クリックノイズ対策用の
-// スケジューリング余裕時間
+// 事前生成する波形の長さ
 
-const LOOK_AHEAD = 0.025;
+const BUFFER_DURATION = 4.2;
 
-const MASTER_SCALE = 0.8;
+// バスの音量
 
-
-// ========================================
-// 3. 倍音の構成
-// ========================================
-
-// ratio      : 周波数比
-// amplitude  : 相対振幅
-// decayScale : 減衰時間の倍率
-// sustain    : 持続レベルの倍率
-
-// 上声部：ビブラフォン風
-
-const UPPER_PARTIALS = [
-
-  {
-    ratio: 1,
-    amplitude: 0.85,
-    decayScale: 1.00,
-    sustain: 1.00
-  },
-
-  {
-    ratio: 3,
-    amplitude: 0.08,
-    decayScale: 0.50,
-    sustain: 0.50
-  }
-
-];
-
-
-// バス：第2倍音を補強
-
-const BASS_PARTIALS = [
-
-  {
-    ratio: 1,
-    amplitude: 0.25,
-    decayScale: 1.00,
-    sustain: 1.00
-  },
-
-  {
-    ratio: 2,
-    amplitude: 0.25,
-    decayScale: 0.85,
-    sustain: 0.85
-  },
-
-  {
-    ratio: 3,
-    amplitude: 0.03,
-    decayScale: 0.50,
-    sustain: 0.40
-  }
-
-];
+const BASS_FUNDAMENTAL = 0.18;
+const BASS_SECOND = 0.30;
 
 
 // ========================================
-// 4. HTMLの要素を取得
+// 3. HTMLの要素
 // ========================================
 
 const audioStart =
@@ -165,28 +95,22 @@ const durationValue =
 
 
 // ========================================
-// 5. 状態の管理
+// 4. 状態管理
 // ========================================
 
 let audioContext = null;
-
 let masterGain = null;
 
 let audioReady = false;
-
 let audioStarting = false;
 
 let minorVisible = false;
 
 let activeChord = null;
-
+let activeVoice = null;
 let activeTimer = null;
 
-// 音源を保存する
-
-const voices = new Map();
-
-// 現在の設定
+let requestNumber = 0;
 
 let volumeDB =
   Number(volumeSlider.value);
@@ -194,12 +118,14 @@ let volumeDB =
 let noteDuration =
   Number(durationSlider.value);
 
+// 生成した和音を保存
+
+const chordBuffers = new Map();
+
 
 // ========================================
-// 6. 基本的な音響計算
+// 5. 基本計算
 // ========================================
-
-// MIDIノート番号から周波数に変換
 
 function midiToFrequency(midi) {
 
@@ -211,246 +137,214 @@ function midiToFrequency(midi) {
 }
 
 
-// dBから振幅比に変換
+// スライダーの最大値 -12 dB を
+// MAX_GAIN に対応させる
 
-function dbToAmplitude(db) {
+function volumeToGain(db) {
 
-  return MASTER_SCALE * Math.pow(
+  return MAX_GAIN * Math.pow(
     10,
-    db / 20
+    (db + 12) / 20
   );
 
 }
 
 
-// 音源を識別するための名前
-// 同じ音高でもバスと上声部は分ける
+// ========================================
+// 6. 三角波に近い波形
+// ========================================
 
-function voiceKey(midi, isBass) {
+// 奇数次倍音を使用
+// 高次倍音は控えめにする
+
+function softTriangle(phase) {
 
   return (
-    (isBass ? "bass-" : "upper-") +
-    midi
+
+    Math.sin(phase)
+
+    - Math.sin(phase * 3) / 9
+
+    + Math.sin(phase * 5) / 25
+
+    - Math.sin(phase * 7) / 49
+
   );
 
 }
 
 
 // ========================================
-// 7. エンベロープの管理
+// 7. バスの波形
 // ========================================
 
-// 現在のゲイン値を計算する
-// 急な音量変化を防ぐために使用
+// 低域を抑えつつ
+// 第2倍音で音高感を補う
 
-function envelopeValueAt(partial, time) {
+function bassWave(phase, midi) {
 
-  const points = partial.points;
+  let secondGain = BASS_SECOND;
 
-  if (points.length === 0) {
+  // F3の第2倍音は
+  // 上声部のF4と重複するため抑える
 
-    return 0;
+  if (midi === 53) {
 
-  }
-
-  if (time <= points[0].time) {
-
-    return points[0].value;
+    secondGain = 0.08;
 
   }
 
-  for (
-    let i = 1;
-    i < points.length;
-    i++
-  ) {
+  return (
 
-    const a = points[i - 1];
-    const b = points[i];
+    BASS_FUNDAMENTAL *
+    Math.sin(phase)
 
-    if (time <= b.time) {
+    +
 
-      const length =
-        b.time - a.time;
+    secondGain *
+    Math.sin(phase * 2)
 
-      if (length <= 0) {
+  );
 
-        return b.value;
+}
+
+
+// ========================================
+// 8. 和音のAudioBufferを生成
+// ========================================
+
+function createChordBuffer(notes) {
+
+  const sampleRate =
+    audioContext.sampleRate;
+
+  const length =
+    Math.ceil(
+      BUFFER_DURATION * sampleRate
+    );
+
+  const buffer =
+    audioContext.createBuffer(
+
+      1,
+      length,
+      sampleRate
+
+    );
+
+  const data =
+    buffer.getChannelData(0);
+
+  const frequencies =
+    notes.map(midiToFrequency);
+
+  const phaseSteps =
+    frequencies.map(function (frequency) {
+
+      return (
+
+        2 * Math.PI *
+        frequency / sampleRate
+
+      );
+
+    });
+
+  let peak = 0;
+
+
+  // 和音の波形を生成
+
+  for (let i = 0; i < length; i++) {
+
+    let sample = 0;
+
+    for (
+      let j = 0;
+      j < notes.length;
+      j++
+    ) {
+
+      const phase =
+        phaseSteps[j] * i;
+
+      if (j === 0) {
+
+        // バス
+
+        sample += bassWave(
+          phase,
+          notes[j]
+        );
+
+      } else {
+
+        // 上声部
+
+        sample += softTriangle(
+          phase
+        );
 
       }
 
-      const position =
-        (time - a.time) / length;
-
-      return (
-        a.value +
-        (b.value - a.value) *
-        position
-      );
-
     }
 
-  }
+    data[i] = sample;
 
-  return points[points.length - 1].value;
-
-}
-
-
-// 現在のゲイン値を保持したまま
-// 未来のエンベロープを取り消す
-
-function holdPartial(partial, time) {
-
-  const currentValue =
-    envelopeValueAt(partial, time);
-
-  const param =
-    partial.gain.gain;
-
-  if (
-    typeof param.cancelAndHoldAtTime
-    === "function"
-  ) {
-
-    param.cancelAndHoldAtTime(time);
-
-  } else {
-
-    param.cancelScheduledValues(time);
-
-    param.setValueAtTime(
-      currentValue,
-      time
+    peak = Math.max(
+      peak,
+      Math.abs(sample)
     );
 
   }
 
-  // 現在より前の履歴を保持
 
-  partial.points =
-    partial.points.filter(function (point) {
+  // ピーク正規化
+  // 各和音の最大振幅を1.0に揃える
 
-      return point.time < time;
+  if (peak > 0) {
 
-    });
+    for (
+      let i = 0;
+      i < length;
+      i++
+    ) {
 
-  partial.points.push({
+      data[i] /= peak;
 
-    time: time,
-    value: currentValue
+    }
 
-  });
+  }
 
-  return currentValue;
-
-}
-
-
-// ========================================
-// 8. 音源を生成する
-// ========================================
-
-function createVoice(midi, isBass) {
-
-  const frequency =
-    midiToFrequency(midi);
-
-  const definitions = isBass
-    ? BASS_PARTIALS
-    : UPPER_PARTIALS;
-
-  const voice = {
-
-    midi: midi,
-    isBass: isBass,
-    partials: []
-
-  };
-
-  definitions.forEach(function (definition) {
-
-    const oscillator =
-      audioContext.createOscillator();
-
-    oscillator.type = "sine";
-
-    oscillator.frequency.value =
-      frequency * definition.ratio;
-
-    const gain =
-      audioContext.createGain();
-
-    // 初期状態では完全に無音
-
-    gain.gain.value = 0;
-
-    oscillator.connect(gain);
-
-    gain.connect(masterGain);
-
-    oscillator.start();
-
-    voice.partials.push({
-
-      oscillator: oscillator,
-
-      gain: gain,
-
-      definition: definition,
-
-      points: [
-
-        {
-          time: audioContext.currentTime,
-          value: 0
-        }
-
-      ]
-
-    });
-
-  });
-
-  return voice;
+  return buffer;
 
 }
 
 
 // ========================================
-// 9. 必要な音源を事前に作成
+// 9. すべての和音を事前生成
 // ========================================
 
-function createAllVoices() {
+function createAllChordBuffers() {
 
-  Object.values(CHORDS).forEach(
+  Object.entries(CHORDS).forEach(
 
-    function (notes) {
+    function (entry) {
 
-      notes.forEach(function (midi, index) {
+      const name = entry[0];
+      const notes = entry[1];
 
-        const isBass =
-          index === 0;
+      if (!chordBuffers.has(name)) {
 
-        const key =
-          voiceKey(midi, isBass);
+        chordBuffers.set(
 
-        if (!voices.has(key)) {
+          name,
 
-          voices.set(
+          createChordBuffer(notes)
 
-            key,
+        );
 
-            createVoice(
-              midi,
-              isBass
-            )
-
-          );
-
-        }
-
-      });
+      }
 
     }
 
@@ -460,7 +354,7 @@ function createAllVoices() {
 
 
 // ========================================
-// 10. 音声システムの準備
+// 10. AudioContextの初期化
 // ========================================
 
 async function initializeAudio() {
@@ -507,8 +401,6 @@ async function initializeAudio() {
 
     }
 
-    // スマートフォンの音声制限を解除
-
     await audioContext.resume();
 
     if (
@@ -527,28 +419,18 @@ async function initializeAudio() {
         audioContext.createGain();
 
       masterGain.gain.value =
-        dbToAmplitude(volumeDB);
+        volumeToGain(volumeDB);
 
-     const highPass =
-  audioContext.createBiquadFilter();
-
-highPass.type = "highpass";
-
-highPass.frequency.value = 180;
-
-highPass.Q.value = 0.707;
-
-masterGain.connect(highPass);
-
-highPass.connect(
-  audioContext.destination
-);
+      masterGain.connect(
+        audioContext.destination
+      );
 
     }
 
-    // 音源は一度だけ作る
 
-    createAllVoices();
+    // 波形は初回のみ生成
+
+    createAllChordBuffers();
 
     audioReady = true;
 
@@ -564,6 +446,8 @@ highPass.connect(
 
   } catch (error) {
 
+    console.error(error);
+
     audioReady = false;
 
     audioStart.disabled = false;
@@ -573,11 +457,6 @@ highPass.connect(
 
     audioStatus.textContent =
       "もういちど おしてください";
-
-    console.error(
-      "Audio initialization error:",
-      error
-    );
 
     return false;
 
@@ -589,7 +468,6 @@ highPass.connect(
 
 }
 
-
 audioStart.addEventListener(
 
   "click",
@@ -600,257 +478,7 @@ audioStart.addEventListener(
 
 
 // ========================================
-// 11. 音を滑らかに消す
-// ========================================
-
-function fadeVoice(voice, time, fadeTime) {
-
-  voice.partials.forEach(
-
-    function (partial) {
-
-      holdPartial(
-        partial,
-        time
-      );
-
-      const endTime =
-        time + fadeTime;
-
-      partial.gain.gain
-        .linearRampToValueAtTime(
-          0,
-          endTime
-        );
-
-      partial.points.push({
-
-        time: endTime,
-        value: 0
-
-      });
-
-    }
-
-  );
-
-}
-
-
-// ========================================
-// 12. すべての音を減衰させる
-// ========================================
-
-function fadeAllVoices(time, fadeTime) {
-
-  voices.forEach(function (voice) {
-
-    fadeVoice(
-
-      voice,
-      time,
-      fadeTime
-
-    );
-
-  });
-
-}
-
-
-// ========================================
-// 13. 1音を発音する
-// ========================================
-
-function playVoice(
-  voice,
-  startTime,
-  duration
-) {
-
-  voice.partials.forEach(
-
-    function (partial) {
-
-      const definition =
-        partial.definition;
-
-      const param =
-        partial.gain.gain;
-
-      // 直前の音が残っている場合も
-      // 滑らかにつなぐ
-
-      holdPartial(
-        partial,
-        startTime
-      );
-
-      const amplitude =
-        definition.amplitude;
-
-      const attackEnd =
-        startTime + ATTACK;
-
-      const decayDuration =
-        DECAY *
-        definition.decayScale;
-
-      const decayEnd =
-        attackEnd +
-        decayDuration;
-
-      const sustainLevel =
-        amplitude *
-        SUSTAIN *
-        definition.sustain;
-
-      // durationは
-      // 余韻を含む音全体の長さ
-
-      const releaseTime =
-        Math.min(
-          RELEASE,
-          duration * 0.35
-        );
-
-      const noteOffTime =
-        startTime +
-        duration -
-        releaseTime;
-
-      const endTime =
-        startTime + duration;
-
-
-      // ==================================
-      // Attack
-      // ==================================
-
-      param.linearRampToValueAtTime(
-
-        amplitude,
-
-        attackEnd
-
-      );
-
-      partial.points.push({
-
-        time: attackEnd,
-        value: amplitude
-
-      });
-
-
-      // ==================================
-      // Decay / Sustain
-      // ==================================
-
-      let releaseStartLevel;
-
-      if (noteOffTime < decayEnd) {
-
-        // Decay途中で音を離す場合
-
-        const progress =
-
-          (noteOffTime - attackEnd) /
-
-          decayDuration;
-
-        releaseStartLevel =
-
-          amplitude +
-
-          (sustainLevel - amplitude) *
-
-          progress;
-
-        param.linearRampToValueAtTime(
-
-          releaseStartLevel,
-
-          noteOffTime
-
-        );
-
-        partial.points.push({
-
-          time: noteOffTime,
-
-          value: releaseStartLevel
-
-        });
-
-      } else {
-
-        // Sustainまで到達する場合
-
-        param.linearRampToValueAtTime(
-
-          sustainLevel,
-
-          decayEnd
-
-        );
-
-        param.setValueAtTime(
-
-          sustainLevel,
-
-          noteOffTime
-
-        );
-
-        partial.points.push({
-
-          time: decayEnd,
-
-          value: sustainLevel
-
-        });
-
-        partial.points.push({
-
-          time: noteOffTime,
-
-          value: sustainLevel
-
-        });
-
-      }
-
-
-      // ==================================
-      // Release
-      // ==================================
-
-      param.linearRampToValueAtTime(
-
-        0,
-
-        endTime
-
-      );
-
-      partial.points.push({
-
-        time: endTime,
-
-        value: 0
-
-      });
-
-    }
-
-  );
-
-}
-
-
-// ========================================
-// 14. 発音中のボタン表示
+// 11. 発音中のボタン表示
 // ========================================
 
 function updateActiveButton(chordName) {
@@ -888,7 +516,68 @@ function updateActiveButton(chordName) {
 
 
 // ========================================
-// 15. 和音を演奏する
+// 12. 滑らかなフェードアウト
+// ========================================
+
+function fadeActiveVoice() {
+
+  if (
+    !activeVoice ||
+    !audioContext
+  ) {
+
+    return;
+
+  }
+
+  const voice = activeVoice;
+
+  activeVoice = null;
+
+  const now =
+    audioContext.currentTime;
+
+  // 発音用エンベロープとは
+  // 別のゲインで消音する
+
+  const param =
+    voice.fadeGain.gain;
+
+  param.setValueAtTime(
+
+    1,
+
+    now
+
+  );
+
+  param.linearRampToValueAtTime(
+
+    0,
+
+    now + CHANGE_FADE
+
+  );
+
+  try {
+
+    voice.source.stop(
+
+      now + CHANGE_FADE + 0.02
+
+    );
+
+  } catch (error) {
+
+    // すでに停止している場合
+
+  }
+
+}
+
+
+// ========================================
+// 13. 和音の演奏
 // ========================================
 
 async function playChord(chordName) {
@@ -902,15 +591,14 @@ async function playChord(chordName) {
   if (!audioReady) {
 
     audioStatus.textContent =
-
       "さきに「おとをつかう」をおしてください";
 
     return;
 
   }
 
-  // スマートフォンで音声が
-  // 一時停止していた場合に復帰
+  const currentRequest =
+    ++requestNumber;
 
   if (
     audioContext.state !== "running"
@@ -927,8 +615,18 @@ async function playChord(chordName) {
 
   }
 
+  if (
+    currentRequest !== requestNumber
+  ) {
 
-  // 以前の表示タイマーを解除
+    return;
+
+  }
+
+
+  // 前の和音を消す
+
+  fadeActiveVoice();
 
   if (activeTimer !== null) {
 
@@ -939,73 +637,174 @@ async function playChord(chordName) {
   }
 
 
-  // 音声処理の開始時刻
+  // AudioBufferを再生
 
-  const now =
-    audioContext.currentTime;
+  const source =
+    audioContext.createBufferSource();
 
-  const fadeStart =
-    now + LOOK_AHEAD;
-
-  const startTime =
-    fadeStart + CHANGE_FADE;
+  source.buffer =
+    chordBuffers.get(chordName);
 
 
-  // 前の和音を滑らかに消す
+  // 発音エンベロープ用ゲイン
 
-  fadeAllVoices(
+  const envelopeGain =
+    audioContext.createGain();
 
-    fadeStart,
+  envelopeGain.gain.value = 0;
 
-    CHANGE_FADE
+
+  // 和音切り替え用ゲイン
+
+  const fadeGain =
+    audioContext.createGain();
+
+  fadeGain.gain.value = 1;
+
+
+  // 接続
+
+  source.connect(envelopeGain);
+
+  envelopeGain.connect(fadeGain);
+
+  fadeGain.connect(masterGain);
+
+
+  // 発音開始時刻
+
+  const start =
+    audioContext.currentTime + 0.01;
+
+  const duration =
+    noteDuration;
+
+  const releaseTime =
+    Math.min(
+      RELEASE,
+      duration * 0.35
+    );
+
+  const attackEnd =
+    start + ATTACK;
+
+  const releaseStart =
+    start + duration - releaseTime;
+
+  const decayEnd =
+    Math.min(
+
+      attackEnd + DECAY,
+
+      releaseStart
+
+    );
+
+  const end =
+    start + duration;
+
+  const param =
+    envelopeGain.gain;
+
+
+  // Attack
+
+  param.setValueAtTime(
+
+    0,
+
+    start
+
+  );
+
+  param.linearRampToValueAtTime(
+
+    1,
+
+    attackEnd
 
   );
 
 
-  // 新しい和音を鳴らす
+  // Decay
 
-  const notes =
-    CHORDS[chordName];
+  param.linearRampToValueAtTime(
 
-  notes.forEach(
+    SUSTAIN,
 
-    function (midi, index) {
+    decayEnd
 
-      const key =
+  );
 
-        voiceKey(
-          midi,
-          index === 0
-        );
 
-      const voice =
-        voices.get(key);
+  // Sustain
 
-      playVoice(
+  param.setValueAtTime(
 
-        voice,
+    SUSTAIN,
 
-        startTime,
+    releaseStart
 
-        noteDuration
+  );
 
-      );
+
+  // Release
+
+  param.linearRampToValueAtTime(
+
+    0,
+
+    end
+
+  );
+
+
+  // 音を鳴らす
+
+  const voice = {
+
+    source: source,
+
+    envelopeGain: envelopeGain,
+
+    fadeGain: fadeGain
+
+  };
+
+  activeVoice = voice;
+
+  source.start(start);
+
+  source.stop(end + 0.02);
+
+
+  // 再生終了後に接続を解除
+
+  source.onended = function () {
+
+    source.disconnect();
+
+    envelopeGain.disconnect();
+
+    fadeGain.disconnect();
+
+    if (activeVoice === voice) {
+
+      activeVoice = null;
 
     }
 
-  );
+  };
 
 
-  // 発音中の表示
+  // ボタンの表示
 
   activeChord = chordName;
 
-  updateActiveButton(
-    chordName
-  );
+  updateActiveButton(chordName);
 
 
-  // 一定時間で表示も解除
+  // 一定時間で表示を解除
 
   activeTimer = setTimeout(
 
@@ -1019,11 +818,7 @@ async function playChord(chordName) {
 
     },
 
-    (
-      LOOK_AHEAD +
-      CHANGE_FADE +
-      noteDuration
-    ) * 1000
+    (duration + 0.01) * 1000
 
   );
 
@@ -1031,7 +826,7 @@ async function playChord(chordName) {
 
 
 // ========================================
-// 16. 和音ボタンの操作
+// 14. 和音ボタン
 // ========================================
 
 chordButtons.forEach(
@@ -1060,10 +855,12 @@ chordButtons.forEach(
 
 
 // ========================================
-// 17. 停止ボタン
+// 15. 停止ボタン
 // ========================================
 
 function stopAllSounds() {
+
+  requestNumber++;
 
   if (activeTimer !== null) {
 
@@ -1073,27 +870,13 @@ function stopAllSounds() {
 
   }
 
-  if (
-    audioContext &&
-    audioReady
-  ) {
-
-    fadeAllVoices(
-
-      audioContext.currentTime,
-
-      CHANGE_FADE
-
-    );
-
-  }
+  fadeActiveVoice();
 
   activeChord = null;
 
   updateActiveButton(null);
 
 }
-
 
 stopSound.addEventListener(
 
@@ -1105,7 +888,7 @@ stopSound.addEventListener(
 
 
 // ========================================
-// 18. 短三和音の表示切り替え
+// 16. 短三和音の表示切り替え
 // ========================================
 
 toggleMinor.addEventListener(
@@ -1131,17 +914,12 @@ toggleMinor.addEventListener(
     if (minorVisible) {
 
       toggleMinor.textContent =
-
         "− 短三和音をかくす";
 
     } else {
 
       toggleMinor.textContent =
-
         "＋ 短三和音をひょうじする";
-
-      // 非表示になる和音が
-      // 発音中なら停止する
 
       if (
         activeChord === "t" ||
@@ -1160,7 +938,7 @@ toggleMinor.addEventListener(
 
 
 // ========================================
-// 19. 音量調整
+// 17. 音量調整
 // ========================================
 
 volumeSlider.addEventListener(
@@ -1173,7 +951,6 @@ volumeSlider.addEventListener(
       Number(volumeSlider.value);
 
     volumeValue.textContent =
-
       volumeDB + " dB";
 
     if (
@@ -1181,15 +958,13 @@ volumeSlider.addEventListener(
       audioContext
     ) {
 
-      // 音量の変更も滑らかに行う
-
       masterGain.gain.setTargetAtTime(
 
-        dbToAmplitude(volumeDB),
+        volumeToGain(volumeDB),
 
         audioContext.currentTime,
 
-        VOLUME_FADE
+        0.03
 
       );
 
@@ -1201,7 +976,7 @@ volumeSlider.addEventListener(
 
 
 // ========================================
-// 20. 発音時間の調整
+// 18. 発音時間の調整
 // ========================================
 
 durationSlider.addEventListener(
@@ -1224,11 +999,8 @@ durationSlider.addEventListener(
 
 
 // ========================================
-// 21. ページを離れた場合
+// 19. ページを離れた場合
 // ========================================
-
-// 誤ってバックグラウンドで
-// 音が鳴り続けないようにする
 
 document.addEventListener(
 
@@ -1248,7 +1020,7 @@ document.addEventListener(
 
 
 // ========================================
-// 22. 初期表示
+// 20. 初期表示
 // ========================================
 
 minorChords.hidden = true;
@@ -1262,12 +1034,9 @@ toggleMinor.setAttribute(
 );
 
 volumeValue.textContent =
-
   volumeDB + " dB";
 
 durationValue.textContent =
-
-  noteDuration.toFixed(2) +
-  " 秒";
+  noteDuration.toFixed(2) + " 秒";
 
 updateActiveButton(null);
