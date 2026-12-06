@@ -1,0 +1,380 @@
+
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+
+  <meta charset="UTF-8">
+
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0"
+  >
+
+  <title>和音のひびき - KUPI</title>
+
+  <link rel="stylesheet" href="css/style.css">
+
+</head>
+
+<body>
+
+  <!-- ====================================
+       タイトル
+  ===================================== -->
+
+  <header>
+
+    <h1 class="main-title">
+      和音のひびき
+    </h1>
+
+    <p class="subtitle">
+      わおんの ひびきを くらべてみよう
+    </p>
+
+  </header>
+
+
+  <main>
+
+
+    <!-- ==================================
+         音声システムの準備
+    =================================== -->
+
+    <section class="audio-setup">
+
+      <button
+        type="button"
+        id="audioStart"
+      >
+        ♪ おとをつかう
+      </button>
+
+      <p
+        id="audioStatus"
+        role="status"
+      >
+        はじめに、このボタンをおしてください
+      </p>
+
+    </section>
+
+
+    <!-- ==================================
+         和音の演奏
+    =================================== -->
+
+    <section
+      class="harmony-area"
+      aria-label="和音の演奏"
+    >
+
+
+      <!-- 長三和音 -->
+
+      <div class="chord-grid major-grid">
+
+
+        <!-- T：トニック -->
+
+        <button
+          type="button"
+          class="chord-btn tonic"
+          data-chord="T"
+          aria-label="T トニック ハ長調の主和音"
+          aria-pressed="false"
+        >
+
+          <span class="chord-symbol">
+            T
+          </span>
+
+          <span class="chord-name">
+            トニック
+          </span>
+
+          <span class="chord-code">
+            C
+          </span>
+
+        </button>
+
+
+        <!-- S：サブドミナント -->
+
+        <button
+          type="button"
+          class="chord-btn subdominant"
+          data-chord="S"
+          aria-label="S サブドミナント"
+          aria-pressed="false"
+        >
+
+          <span class="chord-symbol">
+            S
+          </span>
+
+          <span class="chord-name">
+            サブドミナント
+          </span>
+
+          <span class="chord-code">
+            F
+          </span>
+
+        </button>
+
+
+        <!-- D：ドミナント -->
+
+        <button
+          type="button"
+          class="chord-btn dominant"
+          data-chord="D"
+          aria-label="D ドミナント"
+          aria-pressed="false"
+        >
+
+          <span class="chord-symbol">
+            D
+          </span>
+
+          <span class="chord-name">
+            ドミナント
+          </span>
+
+          <span class="chord-code">
+            G
+          </span>
+
+        </button>
+
+
+      </div>
+
+
+      <!-- =================================
+           短三和音
+           最初は非表示
+      ================================== -->
+
+      <div
+        class="chord-grid minor-grid"
+        id="minorChords"
+        hidden
+      >
+
+
+        <!-- t：短調のトニック -->
+
+        <button
+          type="button"
+          class="chord-btn minor-tonic"
+          data-chord="t"
+          aria-label="t 短三和音のトニック"
+          aria-pressed="false"
+        >
+
+          <span class="chord-symbol">
+            t
+          </span>
+
+          <span class="chord-name">
+            トニック
+          </span>
+
+          <span class="chord-code">
+            Cm
+          </span>
+
+        </button>
+
+
+        <!-- s：短調のサブドミナント -->
+
+        <button
+          type="button"
+          class="chord-btn minor-subdominant"
+          data-chord="s"
+          aria-label="s 短三和音のサブドミナント"
+          aria-pressed="false"
+        >
+
+          <span class="chord-symbol">
+            s
+          </span>
+
+          <span class="chord-name">
+            サブドミナント
+          </span>
+
+          <span class="chord-code">
+            Fm
+          </span>
+
+        </button>
+
+
+        <!-- Dは長調・短調で共通 -->
+
+        <div class="common-dominant">
+
+          <span class="common-symbol">
+            ↑
+          </span>
+
+          <span>
+            Dは おなじ
+          </span>
+
+        </div>
+
+
+      </div>
+
+
+      <!-- =================================
+           表示切り替え・停止ボタン
+      ================================== -->
+
+      <div class="control-buttons">
+
+        <button
+          type="button"
+          id="toggleMinor"
+          aria-expanded="false"
+          aria-controls="minorChords"
+        >
+          ＋ 短三和音をひょうじする
+        </button>
+
+        <button
+          type="button"
+          id="stopSound"
+        >
+          ■ おとをとめる
+        </button>
+
+      </div>
+
+
+    </section>
+
+
+    <!-- ==================================
+         音の設定
+    =================================== -->
+
+    <section
+      class="settings"
+      aria-label="音の設定"
+    >
+
+
+      <!-- 音量 -->
+
+      <div class="setting-row">
+
+        <label for="volume">
+          おとの おおきさ
+        </label>
+
+        <div class="slider-area">
+
+          <span class="slider-end">
+            小
+          </span>
+
+          <input
+            type="range"
+            id="volume"
+            min="-42"
+            max="-12"
+            step="1"
+            value="-24"
+          >
+
+          <span class="slider-end">
+            大
+          </span>
+
+          <output
+            id="volumeValue"
+            for="volume"
+          >
+            -24 dB
+          </output>
+
+        </div>
+
+      </div>
+
+
+      <!-- 発音時間 -->
+
+      <div class="setting-row">
+
+        <label for="duration">
+          おとの ながさ
+        </label>
+
+        <div class="slider-area">
+
+          <span class="slider-end">
+            短
+          </span>
+
+          <input
+            type="range"
+            id="duration"
+            min="0.5"
+            max="4"
+            step="0.25"
+            value="2"
+          >
+
+          <span class="slider-end">
+            長
+          </span>
+
+          <output
+            id="durationValue"
+            for="duration"
+          >
+            2.00 秒
+          </output>
+
+        </div>
+
+      </div>
+
+
+    </section>
+
+
+  </main>
+
+
+  <!-- ====================================
+       フッター
+  ===================================== -->
+
+  <footer>
+
+    <p>
+      KUPI — Music Workshop
+    </p>
+
+  </footer>
+
+
+  <!-- JavaScript -->
+
+  <script src="js/harmony.js"></script>
+
+
+</body>
+
+</html>

@@ -1,0 +1,933 @@
+
+/* ========================================
+   KUPI - 和音のひびき
+   2026年12月6日
+======================================== */
+
+
+/* ========================================
+   1. 基本設定
+======================================== */
+
+:root {
+
+  --background: #eae9e4;
+  --text: #394750;
+  --subtext: #52636d;
+
+  --tonic: #bdd3e5;
+  --subdominant: #c2d8c5;
+  --dominant: #e4c9b3;
+
+  --minor-tonic: #a0adc8;
+  --minor-subdominant: #a1b7ae;
+
+  --border: #aab5b3;
+
+}
+
+* {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+body {
+
+  margin: 0;
+  padding: 20px 16px 24px;
+
+  background-color: var(--background);
+  color: var(--text);
+
+  font-family:
+    -apple-system,
+    BlinkMacSystemFont,
+    "Helvetica Neue",
+    Arial,
+    sans-serif;
+
+  line-height: 1.5;
+
+}
+
+button {
+
+  font-family: inherit;
+  color: var(--text);
+
+  cursor: pointer;
+
+  -webkit-tap-highlight-color: transparent;
+
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+
+}
+
+
+/* ========================================
+   2. タイトル
+======================================== */
+
+header {
+
+  text-align: center;
+
+  margin-bottom: 20px;
+
+}
+
+.main-title {
+
+  margin: 8px 0;
+
+  font-size: clamp(1.8rem, 5vw, 2.8rem);
+  font-weight: 700;
+
+  line-height: 1.3;
+
+}
+
+.subtitle {
+
+  margin: 6px 0;
+
+  font-size: 1.1rem;
+  color: var(--subtext);
+
+}
+
+
+/* ========================================
+   3. メインレイアウト
+======================================== */
+
+main {
+
+  width: 100%;
+  max-width: 1000px;
+
+  margin: 0 auto;
+
+  display: flex;
+  flex-direction: column;
+
+  gap: 20px;
+
+}
+
+
+/* ========================================
+   4. 音声の準備
+======================================== */
+
+.audio-setup {
+
+  text-align: center;
+
+}
+
+#audioStart {
+
+  min-width: 220px;
+  min-height: 56px;
+
+  padding: 12px 24px;
+
+  border: 2px solid #829d93;
+  border-radius: 12px;
+
+  background-color: #d6e7de;
+
+  font-size: 1.15rem;
+  font-weight: 700;
+
+}
+
+#audioStart:disabled {
+
+  background-color: #e1e7e2;
+  border-color: #b9c8c0;
+
+  cursor: default;
+
+}
+
+#audioStatus {
+
+  margin: 8px 0 0;
+
+  font-size: 0.95rem;
+  color: var(--subtext);
+
+}
+
+
+/* ========================================
+   5. 和音演奏エリア
+======================================== */
+
+.harmony-area {
+
+  width: 100%;
+
+  display: flex;
+  flex-direction: column;
+
+  gap: 14px;
+
+}
+
+
+/* 和音ボタンの配置 */
+
+.chord-grid {
+
+  display: grid;
+
+  grid-template-columns:
+    repeat(3, minmax(0, 1fr));
+
+  gap: 14px;
+
+  width: 100%;
+
+}
+
+
+/* ========================================
+   6. 和音ボタン
+======================================== */
+
+.chord-btn {
+
+  width: 100%;
+  min-width: 0;
+
+  min-height: 180px;
+
+  padding: 16px 4px;
+
+  display: flex;
+  flex-direction: column;
+
+  align-items: center;
+  justify-content: center;
+
+  gap: 6px;
+
+  border: 3px solid transparent;
+  border-radius: 18px;
+
+  box-shadow:
+    0 3px 0 rgba(57, 71, 80, 0.15);
+
+  transition:
+    border-color 0.1s,
+    box-shadow 0.1s,
+    filter 0.1s,
+    transform 0.1s;
+
+}
+
+
+/* 長三和音の色 */
+
+.tonic {
+  background-color: var(--tonic);
+}
+
+.subdominant {
+  background-color: var(--subdominant);
+}
+
+.dominant {
+  background-color: var(--dominant);
+}
+
+
+/* 短三和音の色 */
+
+.minor-tonic {
+  background-color: var(--minor-tonic);
+}
+
+.minor-subdominant {
+  background-color: var(--minor-subdominant);
+}
+
+
+/* T・S・Dなどの文字 */
+
+.chord-symbol {
+
+  font-size: clamp(2.5rem, 7vw, 4.2rem);
+
+  font-weight: 700;
+
+  line-height: 1.1;
+
+}
+
+
+/* トニックなどの名称 */
+
+.chord-name {
+
+  font-size: clamp(0.7rem, 2vw, 1rem);
+
+  font-weight: 600;
+
+  text-align: center;
+
+  overflow-wrap: anywhere;
+
+}
+
+
+/* C・F・Gなどのコード名 */
+
+.chord-code {
+
+  font-size: clamp(1.1rem, 3vw, 1.6rem);
+
+  font-weight: 600;
+
+}
+
+
+/* ========================================
+   7. 発音中の表示
+======================================== */
+
+/* JSからactiveクラスを付与する */
+
+.chord-btn.active,
+.chord-btn[aria-pressed="true"] {
+
+  border-color: #394750;
+
+  filter: brightness(1.08);
+
+  box-shadow:
+    0 0 0 3px rgba(57, 71, 80, 0.18);
+
+}
+
+
+/* ボタンを押した瞬間 */
+
+.chord-btn:active {
+
+  transform: translateY(2px);
+
+  box-shadow: none;
+
+}
+
+
+/* マウス操作の場合だけホバーを適用 */
+
+@media (hover: hover) {
+
+  .chord-btn:hover {
+
+    filter: brightness(1.04);
+
+  }
+
+}
+
+
+/* ========================================
+   8. 短三和音のエリア
+======================================== */
+
+.minor-grid .chord-btn {
+
+  min-height: 145px;
+
+}
+
+.minor-grid .chord-symbol {
+
+  font-size: clamp(2rem, 6vw, 3.5rem);
+
+}
+
+
+/* Dは共通であることを示す */
+
+.common-dominant {
+
+  display: flex;
+  flex-direction: column;
+
+  align-items: center;
+  justify-content: center;
+
+  gap: 4px;
+
+  text-align: center;
+
+  color: var(--subtext);
+
+  font-size: 0.9rem;
+
+}
+
+.common-symbol {
+
+  font-size: 2rem;
+  font-weight: 600;
+
+}
+
+
+/* ========================================
+   9. 表示切り替え・停止ボタン
+======================================== */
+
+.control-buttons {
+
+  display: grid;
+
+  grid-template-columns:
+    repeat(2, minmax(0, 1fr));
+
+  gap: 12px;
+
+}
+
+#toggleMinor,
+#stopSound {
+
+  min-width: 0;
+  min-height: 52px;
+
+  padding: 10px 12px;
+
+  border: 1px solid var(--border);
+  border-radius: 10px;
+
+  font-size: 0.95rem;
+  font-weight: 600;
+
+  line-height: 1.4;
+
+}
+
+#toggleMinor {
+
+  background-color: #f0f0ec;
+
+}
+
+#stopSound {
+
+  background-color: #eadfdc;
+
+}
+
+#toggleMinor:active,
+#stopSound:active {
+
+  filter: brightness(0.94);
+
+}
+
+
+/* ========================================
+   10. 音の設定
+======================================== */
+
+.settings {
+
+  display: grid;
+
+  grid-template-columns:
+    repeat(2, minmax(0, 1fr));
+
+  gap: 24px;
+
+  padding: 16px 4px;
+
+  border-top: 1px solid #b7bfbb;
+
+}
+
+.setting-row {
+
+  min-width: 0;
+
+  display: flex;
+  flex-direction: column;
+
+  gap: 8px;
+
+}
+
+.setting-row label {
+
+  text-align: center;
+
+  font-size: 1rem;
+  font-weight: 600;
+
+  color: var(--subtext);
+
+}
+
+.slider-area {
+
+  display: flex;
+
+  align-items: center;
+  justify-content: center;
+
+  gap: 8px;
+
+}
+
+.slider-end {
+
+  flex-shrink: 0;
+
+  font-size: 0.85rem;
+  color: var(--subtext);
+
+}
+
+input[type="range"] {
+
+  flex: 1;
+
+  min-width: 0;
+
+  width: 100%;
+  height: 32px;
+
+  accent-color: #829d93;
+
+  cursor: pointer;
+
+}
+
+output {
+
+  min-width: 65px;
+
+  text-align: right;
+
+  font-size: 0.9rem;
+  font-weight: 600;
+
+  font-variant-numeric: tabular-nums;
+
+  white-space: nowrap;
+
+}
+
+
+/* ========================================
+   11. キーボード操作への対応
+======================================== */
+
+button:focus-visible,
+input:focus-visible {
+
+  outline: 3px solid #394750;
+  outline-offset: 3px;
+
+}
+
+
+/* ========================================
+   12. フッター
+======================================== */
+
+footer {
+
+  margin: 20px auto 0;
+
+  text-align: center;
+
+  font-size: 0.8rem;
+  color: var(--subtext);
+
+}
+
+
+/* ========================================
+   13. スマートフォン・縦向き
+======================================== */
+
+@media (max-width: 700px) {
+
+  body {
+
+    padding: 12px 10px 20px;
+
+  }
+
+  header {
+
+    margin-bottom: 12px;
+
+  }
+
+  .subtitle {
+
+    font-size: 0.95rem;
+
+  }
+
+  main {
+
+    gap: 14px;
+
+  }
+
+  .harmony-area {
+
+    gap: 12px;
+
+  }
+
+  .chord-grid {
+
+    gap: 8px;
+
+  }
+
+  .chord-btn {
+
+    min-height: 145px;
+
+    padding: 12px 3px;
+
+    border-radius: 12px;
+
+    gap: 5px;
+
+  }
+
+  .chord-name {
+
+    font-size: 0.72rem;
+
+  }
+
+  .minor-grid .chord-btn {
+
+    min-height: 120px;
+
+  }
+
+  .control-buttons {
+
+    gap: 8px;
+
+  }
+
+  #toggleMinor,
+  #stopSound {
+
+    font-size: 0.85rem;
+
+    min-height: 48px;
+
+    padding: 8px 6px;
+
+  }
+
+  .settings {
+
+    grid-template-columns: 1fr;
+
+    gap: 12px;
+
+    padding: 12px 4px;
+
+  }
+
+  .setting-row {
+
+    gap: 2px;
+
+  }
+
+  .setting-row label {
+
+    font-size: 0.9rem;
+
+  }
+
+  footer {
+
+    margin-top: 12px;
+
+  }
+
+}
+
+
+/* ========================================
+   14. スマートフォン・横向き
+======================================== */
+
+@media
+  (orientation: landscape)
+  and (max-height: 600px) {
+
+  body {
+
+    padding:
+      5px
+      max(10px, env(safe-area-inset-right))
+      10px
+      max(10px, env(safe-area-inset-left));
+
+  }
+
+  header {
+
+    margin-bottom: 6px;
+
+  }
+
+  .main-title {
+
+    font-size: 1.45rem;
+
+    margin: 2px 0;
+
+  }
+
+  .subtitle {
+
+    display: none;
+
+  }
+
+  main {
+
+    max-width: 1000px;
+
+    gap: 8px;
+
+  }
+
+
+  /* 音声準備ボタン */
+
+  #audioStart {
+
+    min-width: 170px;
+    min-height: 42px;
+
+    padding: 6px 14px;
+
+    font-size: 0.95rem;
+
+  }
+
+  #audioStatus {
+
+    margin-top: 3px;
+
+    font-size: 0.75rem;
+
+  }
+
+
+  /* 音声準備が完了した後は非表示 */
+
+  .audio-setup:has(#audioStart:disabled) {
+
+    display: none;
+
+  }
+
+
+  /* 和音ボタン */
+
+  .harmony-area {
+
+    gap: 8px;
+
+  }
+
+  .chord-grid {
+
+    gap: 10px;
+
+  }
+
+  .chord-btn {
+
+    min-height: 115px;
+
+    padding: 6px 4px;
+
+    gap: 3px;
+
+    border-radius: 12px;
+
+  }
+
+  .chord-symbol {
+
+    font-size: 2.6rem;
+
+  }
+
+  .chord-name {
+
+    font-size: 0.8rem;
+
+  }
+
+  .chord-code {
+
+    font-size: 1.15rem;
+
+  }
+
+
+  /* 短三和音 */
+
+  .minor-grid .chord-btn {
+
+    min-height: 85px;
+
+  }
+
+  .minor-grid .chord-symbol {
+
+    font-size: 1.8rem;
+
+  }
+
+  .minor-grid .chord-code {
+
+    font-size: 1rem;
+
+  }
+
+  .minor-grid .chord-name {
+
+    font-size: 0.7rem;
+
+  }
+
+  .common-symbol {
+
+    font-size: 1.5rem;
+
+  }
+
+  .common-dominant {
+
+    font-size: 0.75rem;
+
+  }
+
+
+  /* 操作ボタン */
+
+  .control-buttons {
+
+    gap: 10px;
+
+  }
+
+  #toggleMinor,
+  #stopSound {
+
+    min-height: 42px;
+
+    padding: 6px;
+
+    font-size: 0.85rem;
+
+  }
+
+
+  /* 音量・発音時間 */
+
+  .settings {
+
+    grid-template-columns:
+      repeat(2, minmax(0, 1fr));
+
+    gap: 16px;
+
+    padding: 6px 0;
+
+  }
+
+  .setting-row {
+
+    gap: 0;
+
+  }
+
+  .setting-row label {
+
+    font-size: 0.8rem;
+
+  }
+
+  .slider-area {
+
+    gap: 5px;
+
+  }
+
+  .slider-end {
+
+    font-size: 0.75rem;
+
+  }
+
+  output {
+
+    min-width: 55px;
+
+    font-size: 0.75rem;
+
+  }
+
+  input[type="range"] {
+
+    height: 26px;
+
+  }
+
+  footer {
+
+    display: none;
+
+  }
+
+}
+
+
+/* ========================================
+   15. アニメーションを減らす設定
+======================================== */
+
+@media (prefers-reduced-motion: reduce) {
+
+  .chord-btn {
+
+    transition: none;
+
+  }
+
+}
