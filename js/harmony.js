@@ -832,12 +832,20 @@ async function initializeAudio() {
         volumeToGain(volumeDB);
 
 
-      masterGain.connect(
+      const highPass =
+  audioContext.createBiquadFilter();
 
-        audioContext.destination
+highPass.type = "highpass";
 
-      );
+highPass.frequency.value = 500;
 
+highPass.Q.value = 0.707;
+
+masterGain.connect(highPass);
+
+highPass.connect(
+  audioContext.destination
+);
     }
 
 
