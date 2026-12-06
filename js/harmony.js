@@ -521,9 +521,8 @@ async function initializeAudio() {
     audioReady = true;
 
 
-    audioStart.textContent =
-
-      "✓ おとの じゅんびOK";
+   audioStart.textContent =
+  "✓ おとの じゅんびOK（Ver.01）";
 
 
     audioStart.disabled = true;
